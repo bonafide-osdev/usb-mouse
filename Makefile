@@ -1,5 +1,5 @@
 MODULE_NAME = usb-mouse
-C_CODE = main.c
+C_CODE = main.c report.c
 ASM_CODE =
 CLEAN =
 ALL_TARGETS =
