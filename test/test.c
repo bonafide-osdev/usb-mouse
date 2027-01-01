@@ -1,6 +1,6 @@
 //              ---- test.c ----
 // this source code (making up part of the USB mouse driver)
-// is copyright 2026 Scott Parlane
+// is copyright 2026-2027 Scott Parlane
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Does report.c understand what mice say about themselves ? And is it careful with what makes no sense ?
@@ -30,6 +30,16 @@ static const u8 fancy[] = {
 // Something that says where it is, not how far it's moved
 static const u8 tablet[] = {
 	0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x30, 0x09, 0x31, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0xC0
+};
+
+// What a Logitech receiver's mouse sends (report 2: 16 buttons, 12 bits each for x and y, and the wheels), with two others
+static const u8 receiver[] = {
+	0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00,
+	0x25, 0x01, 0x95, 0x10, 0x75, 0x01, 0x81, 0x02, 0x05, 0x01, 0x16, 0x01, 0xF8, 0x26, 0xFF, 0x07, 0x75, 0x0C, 0x95, 0x02,
+	0x09, 0x30, 0x09, 0x31, 0x81, 0x06, 0x75, 0x08, 0x95, 0x01, 0x09, 0x38, 0x81, 0x06, 0x05, 0x0C, 0x0A, 0x38, 0x02, 0x95,
+	0x01, 0x81, 0x06, 0xC0, 0xC0, 0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x03, 0x75, 0x10, 0x95, 0x02, 0x19, 0x01, 0x2A,
+	0xFF, 0x02, 0x81, 0x00, 0xC0, 0x05, 0x01, 0x09, 0x80, 0xA1, 0x01, 0x85, 0x04, 0x75, 0x08, 0x95, 0x01, 0x09, 0x82, 0x81,
+	0x02, 0xC0
 };
 
 static void fail(const char *what){
@@ -71,6 +81,31 @@ static void check_known(void){
 	is("what every mouse can do", &l, (const u8[]){ 0x04, 3, 0xFD, 9 }, 4, (struct movement){ 4, 3, -3, 0, 0 });
 }
 
+// A receiver's keyboard half was told to send simple reports, and the mouse's changed too. (All of these are from a real one)
+static void check_changed(void){
+	struct layout l, simplest;
+	struct movement to;
+	if(!layout_read(&l, receiver, sizeof(receiver)) || l.id != 2){
+		fail("a receiver");
+	}
+	const u8 full[] = { 2, 0, 0, 0x16, 0xE0, 0xFE, 0, 0 };
+	is("a receiver", &l, full, sizeof(full), (struct movement){ 0, 22, -18, 0, 0 });
+	if(!layout_has(&l, full, sizeof(full)) || !layout_has(&l, (const u8[]){ 3, 0, 0, 0, 0 }, 5)
+			|| !layout_has(&l, (const u8[]){ 4, 0 }, 2) || layout_has(&l, NULL, 0)){
+		fail("a receiver's other reports");
+	}
+	layout_boot(&simplest);
+	// (the last has the second button, which is the same as the full one's id)
+	const u8 changed[][4] = { { 0, 0xEF, 0xFD, 0 }, { 1, 0xFD, 1, 0 }, { 2, 0xFF, 2, 0 } };
+	const struct movement right[] = { { 0, -17, -3, 0, 0 }, { 1, -3, 1, 0, 0 }, { 2, -1, 2, 0, 0 } };
+	for(int i = 0; i < 3; i++){
+		if(layout_use(&l, changed[i], 4, &to) || layout_has(&l, changed[i], 4)){
+			fail("one that's changed");
+		}
+		is("one that's changed", &simplest, changed[i], 4, right[i]);
+	}
+}
+
 // (each is its own memory, so that anything that's read past its end is noticed)
 static void check_damaged(const u8 *about, size_t size, unsigned long times){
 	unsigned long understood = 0;
@@ -93,6 +128,7 @@ static void check_damaged(const u8 *about, size_t size, unsigned long times){
 		if(layout_read(&l, start, length)){
 			understood++;
 			layout_use(&l, said, sent, &to);
+			layout_has(&l, said, sent);
 		}
 		free(copy);
 		free(report);
@@ -107,6 +143,7 @@ int main(int argc, char **argv){
 	}
 	srand(strtoul(argv[1], NULL, 0));
 	check_known();
+	check_changed();
 	check_damaged(simple, sizeof(simple), strtoul(argv[2], NULL, 0));
 	check_damaged(fancy, sizeof(fancy), strtoul(argv[2], NULL, 0));
 	printf("report: PASS\n");

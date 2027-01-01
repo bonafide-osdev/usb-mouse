@@ -1,6 +1,6 @@
 //              ---- main.c ----
 // this source code (making up part of the USB mouse driver)
-// is copyright 2026 Scott Parlane
+// is copyright 2026-2027 Scott Parlane
 // SPDX-License-Identifier: GPL-3.0-only
 
 // USB mice. Each says what it sends (see report.c). If that can't be understood, it's asked to do what every one can, so
@@ -24,6 +24,7 @@
 #define DESCRIPTOR_MAX 1024
 #define PROTOCOL_BOOT 0
 #define PROTOCOL_REPORT 1
+#define ASKS_MAX 5
 
 // Any of the packets that devmgr, the console or the bus sends
 union packet {
@@ -48,6 +49,7 @@ struct mouse {
 	u32 packet; // the most that it sends at once
 	struct layout layout;
 	u32 buttons;
+	u32 asks; // how many times it's been told to send the full reports again
 };
 
 static struct mouse *mice = NULL;
@@ -190,6 +192,7 @@ static void connected(u32 id, cap_id cap){
 		printf("USB-MOUSE: can't use mouse %u\n", (unsigned)m->number);
 		return;
 	}
+	m->asks = 0;
 	m->packet = packet_size(&m->usb.about, m->endpoint);
 	usb_control_transfer(&m->usb, TO_MOUSE, SET_IDLE, 0, m->usb.about.number, NULL, NULL); // (only say when something changes. Not all can)
 	printf("USB-MOUSE: mouse %u is ready%s\n", (unsigned)m->number, (m->layout.wheel.size != 0) ? ", with a wheel" : "");
@@ -202,6 +205,20 @@ static void unplugged(u32 id){
 		printf("USB-MOUSE: mouse %u is gone\n", (unsigned)m->number);
 		not_there(m);
 		m->id = 0;
+	}
+}
+
+// One that's in the same device as a keyboard can change to the simple reports when the keyboard's driver asks for those
+static void got_simple(struct mouse *m, const u8 *report, size_t size){
+	struct layout simple;
+	struct movement to;
+	layout_boot(&simple);
+	if(layout_use(&simple, report, size, &to)){
+		moved(m, &to);
+		if(m->asks < ASKS_MAX){ // (if it doesn't change back, these will do)
+			m->asks++;
+			set_protocol(m, PROTOCOL_REPORT);
+		}
 	}
 }
 
@@ -227,8 +244,11 @@ static void got_answer(struct mouse *m, const union packet *p, size_t size){
 		return; // (devmgr will say if it's gone)
 	}
 	struct movement to;
-	if(answer->status == usb_ok && layout_use(&m->layout, p->usb.report, size - sizeof(*answer), &to)){
+	const size_t length = size - sizeof(*answer);
+	if(answer->status == usb_ok && layout_use(&m->layout, p->usb.report, length, &to)){
 		moved(m, &to);
+	}else if(answer->status == usb_ok && !layout_has(&m->layout, p->usb.report, length)){
+		got_simple(m, p->usb.report, length);
 	}else if(answer->status != usb_ok){
 		thread_sleep(100); // (if it's always like this, that's enough)
 	}

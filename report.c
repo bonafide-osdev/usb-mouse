@@ -1,6 +1,6 @@
 //              ---- report.c ----
 // this source code (making up part of the USB mouse driver)
-// is copyright 2026 Scott Parlane
+// is copyright 2026-2027 Scott Parlane
 // SPDX-License-Identifier: GPL-3.0-only
 
 // What a mouse sends isn't always the same, so each has a list of what's in it: its report descriptor. That's items, one
@@ -193,7 +193,20 @@ bool layout_read(struct layout *l, const u8 *about, size_t size){
 	}
 	*l = (struct layout){ .id = l->id };
 	memset(&r, 0, sizeof(r));
-	return read_items(&r, l, about, size) && l->x.size != 0 && l->y.size != 0;
+	if(!read_items(&r, l, about, size) || l->x.size == 0 || l->y.size == 0){
+		return false;
+	}
+	for(u32 id = 0; id < 256; id++){
+		l->bytes[id] = (r.bits[id] + 7) / 8;
+	}
+	return true;
+}
+
+bool layout_has(const struct layout *l, const u8 *report, size_t size){
+	if(l->id == 0){
+		return size == l->bytes[0];
+	}
+	return size > 1 && l->bytes[report[0]] == size - 1;
 }
 
 void layout_boot(struct layout *l){
